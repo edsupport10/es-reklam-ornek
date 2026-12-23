@@ -78,6 +78,7 @@
   const routeLinks = Array.from(document.querySelectorAll('.nav-links a[href^="#/"], .mobile-menu a[href^="#/"]'));
   let currentRoute = null;
   let navToken = 0;
+  let onRouteChange = null;
 
   const scrollTopInstant = () => {
     const root = document.documentElement;
@@ -142,6 +143,7 @@
       document.title = target.dataset.title ? `${target.dataset.title} | ES Reklam` : HOME_TITLE;
       if (nav) nav.classList.toggle('nav-solid', route !== '/');
       currentRoute = route;
+      if (typeof onRouteChange === 'function') onRouteChange(route);
       scrollTopInstant();
       onScroll();
       revealVisible(target);
@@ -735,4 +737,147 @@
       }
     });
   });
+
+  /* ---------- Çerez / gizlilik onayı ve harita izni (KVKK) ---------- */
+  const CONSENT_KEY = 'esreklam_consent_v1';
+  const consentBanner = document.getElementById('consentBanner');
+  const consentPrefs = document.getElementById('consentPrefs');
+  const consentManage = document.getElementById('consentManage');
+  const consentMaps = document.getElementById('consentMaps');
+  const consentReject = document.getElementById('consentReject');
+  const consentSave = document.getElementById('consentSave');
+  const consentAcceptAll = document.getElementById('consentAcceptAll');
+  const mapCard = document.getElementById('mapCard');
+  const mapLoadBtn = document.getElementById('mapLoadBtn');
+
+  const consent = { maps: false, saved: false };
+
+  const readConsent = () => {
+    try {
+      const raw = window.localStorage.getItem(CONSENT_KEY);
+      if (!raw) return null;
+      const data = JSON.parse(raw);
+      if (data && typeof data === 'object') return { maps: data.maps === true };
+    } catch (e) { /* depolama kapalıysa sessizce devam */ }
+    return null;
+  };
+
+  const writeConsent = () => {
+    try {
+      window.localStorage.setItem(CONSENT_KEY, JSON.stringify({
+        essential: true,
+        maps: consent.maps,
+        v: 1,
+        ts: new Date().toISOString()
+      }));
+      consent.saved = true;
+    } catch (e) { /* depolama kapalı: tercih yalnızca bu oturumda geçerli */ }
+  };
+
+  const removeMap = () => {
+    if (!mapCard) return;
+    mapCard.classList.remove('is-loaded');
+    const frame = mapCard.querySelector('iframe');
+    if (frame) frame.remove();
+  };
+
+  const showMap = () => {
+    if (!mapCard || !consent.maps || mapCard.classList.contains('is-loaded')) return;
+    const src = mapCard.dataset.mapSrc;
+    if (!src) return;
+    const frame = document.createElement('iframe');
+    frame.title = 'ES Reklam — Ataşehir, Elazığ haritası (Google Haritalar)';
+    frame.src = src;
+    frame.referrerPolicy = 'strict-origin-when-cross-origin';
+    frame.setAttribute('allowfullscreen', '');
+    frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-forms');
+    mapCard.appendChild(frame);
+    mapCard.classList.add('is-loaded');
+  };
+
+  const applyConsent = () => {
+    if (consentMaps) consentMaps.checked = !!consent.maps;
+    if (consent.maps) {
+      if (currentRoute === '/iletisim') showMap();
+    } else {
+      removeMap();
+    }
+  };
+
+  const setConsentButtons = (prefsOpen) => {
+    if (!consentPrefs || !consentManage || !consentSave) return;
+    consentPrefs.hidden = !prefsOpen;
+    consentSave.hidden = !prefsOpen;
+    consentManage.setAttribute('aria-expanded', String(prefsOpen));
+    consentManage.textContent = prefsOpen ? 'Tercihleri Gizle' : 'Tercihleri Yönet';
+  };
+
+  const openConsent = (withPrefs, focusPrefs) => {
+    if (!consentBanner) return;
+    if (consentMaps) consentMaps.checked = !!consent.maps;
+    setConsentButtons(!!withPrefs);
+    consentBanner.hidden = false;
+    if (focusPrefs && withPrefs) {
+      const target = consentPrefs && consentPrefs.querySelector('input');
+      if (target) target.focus({ preventScroll: true });
+    }
+  };
+
+  const closeConsent = () => {
+    if (consentBanner) consentBanner.hidden = true;
+  };
+
+  const saveChoice = (maps) => {
+    consent.maps = !!maps;
+    writeConsent();
+    applyConsent();
+    closeConsent();
+  };
+
+  if (consentManage && consentPrefs && consentSave) {
+    consentManage.addEventListener('click', () => {
+      const opening = consentPrefs.hidden;
+      if (opening && consentMaps) consentMaps.checked = !!consent.maps;
+      setConsentButtons(opening);
+    });
+  }
+  if (consentReject) consentReject.addEventListener('click', () => saveChoice(false));
+  if (consentAcceptAll) consentAcceptAll.addEventListener('click', () => saveChoice(true));
+  if (consentSave) consentSave.addEventListener('click', () => saveChoice(consentMaps ? consentMaps.checked : false));
+
+  if (mapLoadBtn) {
+    mapLoadBtn.addEventListener('click', () => {
+      consent.maps = true;
+      writeConsent();
+      applyConsent();
+      if (currentRoute === '/iletisim') showMap();
+      closeConsent();
+    });
+  }
+
+  document.querySelectorAll('[data-open-consent]').forEach((btn) => {
+    btn.addEventListener('click', () => openConsent(true, true));
+  });
+
+  // Rota değişince: iletişim sayfasındaysak ve izin varsa haritayı yükle
+  onRouteChange = (route) => {
+    if (route === '/iletisim' && consent.maps) showMap();
+  };
+
+  // Başlangıç: kayıtlı tercih var mı?
+  const storedConsent = readConsent();
+  if (storedConsent) {
+    consent.maps = storedConsent.maps;
+    consent.saved = true;
+    applyConsent();
+  } else {
+    consent.maps = false;
+    applyConsent();
+    if (consentBanner) {
+      window.setTimeout(() => {
+        if (!consent.saved && consentBanner.hidden) openConsent(false, false);
+      }, 600);
+    }
+  }
+  if (currentRoute === '/iletisim' && consent.maps) showMap();
 })();
